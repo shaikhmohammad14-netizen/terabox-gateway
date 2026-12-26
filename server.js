@@ -7,7 +7,9 @@ const API_BASE = "https://tera-apiv2.teraboxapi.in";
 function send(res, status, data) {
   res.writeHead(status, {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*"
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type"
   });
   res.end(JSON.stringify(data));
 }
@@ -20,41 +22,29 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  if (req.method === "GET" &&
-      path.replace(/\/+$/, "") === "/v1/health") {
-    return send(res, 200, {
-      status: "healthy"
-    });
+  if (req.method === "GET" && path === "/v1/health") {
+    return send(res, 200, { status: "healthy" });
   }
 
-  if (req.method === "POST" &&
-      path.replace(/\/+$/, "") === "/v1/resolve") {
+  if (req.method === "POST" && path === "/v1/resolve") {
     try {
       let body = "";
-
-      for await (const chunk of req) {
-        body += chunk;
-      }
+      for await (const chunk of req) body += chunk;
 
       const input = JSON.parse(body);
-      const url = input.url;
 
-      if (!url || input.provider !== "terabox") {
-        return send(res, 400, {
-          error: "Invalid request"
-        });
+      if (!input.url || input.provider !== "terabox") {
+        return send(res, 400, { error: "Invalid request" });
       }
 
       const token = process.env.APIPANEL_TOKEN;
 
       if (!token) {
-        return send(res, 500, {
-          error: "APIPANEL token is missing"
-        });
+        return send(res, 500, { error: "API token missing" });
       }
 
       const apiUrl = API_BASE + "/?url=" +
-        encodeURIComponent(url);
+        encodeURIComponent(input.url);
 
       const response = await fetch(apiUrl, {
         headers: {
@@ -64,17 +54,14 @@ const server = http.createServer(async (req, res) => {
 
       if (!response.ok) {
         return send(res, 502, {
-          error: "APIPANEL request failed",
-          status: response.status
+          error: "APIPANEL request failed"
         });
       }
 
       const data = await response.json();
 
       const streamUrl =
-        data.stream_url ||
-        data.direct_link ||
-        data.link;
+        data.stream_url || data.direct_link;
 
       if (!streamUrl) {
         return send(res, 502, {
@@ -83,7 +70,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       return send(res, 200, {
-        streamUrl,
+        streamUrl: streamUrl,
         mimeType: "video/mp4",
         title: data.file_name || "TeraBox video",
         headers: {},
@@ -100,10 +87,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  return send(res, 404, {
-    error: "Not found",
-    path
-  });
+  return send(res, 404, { error: "Not found" });
 });
 
 server.listen(PORT, "0.0.0.0");
