@@ -4,25 +4,31 @@ const http = require("http");
 const PORT = process.env.PORT || 3000;
 const API_BASE = "https://tera-apiv2.teraboxapi.in";
 
+function send(res, status, data) {
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*"
+  });
+  res.end(JSON.stringify(data));
+}
+
 const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
-
-  res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
   if (req.method === "OPTIONS") {
     res.writeHead(204);
     return res.end();
   }
 
-  if (req.method === "GET" && path === "/v1/health") {
-    res.writeHead(200);
-    return res.end(JSON.stringify({ status: "healthy" }));
+  if (req.method === "GET" &&
+      path.replace(/\/+$/, "") === "/v1/health") {
+    return send(res, 200, {
+      status: "healthy"
+    });
   }
 
-  if (req.method === "POST" && path === "/v1/resolve") {
+  if (req.method === "POST" &&
+      path.replace(/\/+$/, "") === "/v1/resolve") {
     try {
       let body = "";
 
@@ -30,45 +36,54 @@ const server = http.createServer(async (req, res) => {
         body += chunk;
       }
 
-      const { url, provider } = JSON.parse(body);
+      const input = JSON.parse(body);
+      const url = input.url;
 
-      if (!url || provider !== "terabox") {
-        res.writeHead(400);
-        return res.end(JSON.stringify({
+      if (!url || input.provider !== "terabox") {
+        return send(res, 400, {
           error: "Invalid request"
-        }));
+        });
       }
 
       const token = process.env.APIPANEL_TOKEN;
 
       if (!token) {
-        throw new Error("API token not configured");
+        return send(res, 500, {
+          error: "APIPANEL token is missing"
+        });
       }
 
-      const apiUrl =
-        `${API_BASE}/?url=${encodeURIComponent(url)}`;
+      const apiUrl = API_BASE + "/?url=" +
+        encodeURIComponent(url);
 
       const response = await fetch(apiUrl, {
         headers: {
-          Authorization: `Bearer ${token}`
+          Authorization: "Bearer " + token
         }
       });
 
       if (!response.ok) {
-        throw new Error("APIPANEL request failed");
+        return send(res, 502, {
+          error: "APIPANEL request failed",
+          status: response.status
+        });
       }
 
       const data = await response.json();
 
       const streamUrl =
-        data.stream_url || data.direct_link || data.link;
+        data.stream_url ||
+        data.direct_link ||
+        data.link;
 
       if (!streamUrl) {
-        throw new Error("No stream URL returned");
+        return send(res, 502, {
+          error: "No stream URL returned"
+        });
       }
 
-      const result = {
-        streamUrl: streamUrl,
+      return send(res, 200, {
+        streamUrl,
         mimeType: "video/mp4",
         title: data.file_name || "TeraBox video",
         headers: {},
@@ -76,21 +91,19 @@ const server = http.createServer(async (req, res) => {
         qualities: data.quality ? [data.quality] : [],
         expiresAtEpochMs: Date.now() + 3600000,
         downloadPermitted: true
-      };
-
-      res.writeHead(200);
-      return res.end(JSON.stringify(result));
+      });
 
     } catch (error) {
-      res.writeHead(500);
-      return res.end(JSON.stringify({
-        error: error.message
-      }));
+      return send(res, 500, {
+        error: "Resolve failed"
+      });
     }
   }
 
-  res.writeHead(404);
-  res.end(JSON.stringify({ error: "Not found" }));
+  return send(res, 404, {
+    error: "Not found",
+    path
+  });
 });
 
 server.listen(PORT, "0.0.0.0");
