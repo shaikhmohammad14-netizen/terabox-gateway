@@ -5,6 +5,8 @@ const PORT = process.env.PORT || 3000;
 const API_BASE = "https://tera-apiv2.teraboxapi.in";
 
 const server = http.createServer(async (req, res) => {
+  const path = new URL(req.url, "http://localhost").pathname;
+
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -15,42 +17,58 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  if (req.method === "GET" && req.url === "/v1/health") {
+  if (req.method === "GET" && path === "/v1/health") {
     res.writeHead(200);
     return res.end(JSON.stringify({ status: "healthy" }));
   }
 
-  if (req.method === "POST" && req.url === "/v1/resolve") {
+  if (req.method === "POST" && path === "/v1/resolve") {
     try {
       let body = "";
-      for await (const chunk of req) body += chunk;
+
+      for await (const chunk of req) {
+        body += chunk;
+      }
 
       const { url, provider } = JSON.parse(body);
 
       if (!url || provider !== "terabox") {
         res.writeHead(400);
-        return res.end(JSON.stringify({ error: "Invalid request" }));
+        return res.end(JSON.stringify({
+          error: "Invalid request"
+        }));
       }
 
       const token = process.env.APIPANEL_TOKEN;
-      if (!token) throw new Error("API token not configured");
 
-      const apiUrl = `${API_BASE}/?url=${encodeURIComponent(url)}`;
+      if (!token) {
+        throw new Error("API token not configured");
+      }
+
+      const apiUrl =
+        `${API_BASE}/?url=${encodeURIComponent(url)}`;
 
       const response = await fetch(apiUrl, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
       });
 
-      if (!response.ok) throw new Error("APIPANEL request failed");
+      if (!response.ok) {
+        throw new Error("APIPANEL request failed");
+      }
 
       const data = await response.json();
 
-      if (!data.stream_url && !data.direct_link) {
+      const streamUrl =
+        data.stream_url || data.direct_link || data.link;
+
+      if (!streamUrl) {
         throw new Error("No stream URL returned");
       }
 
       const result = {
-        streamUrl: data.stream_url || data.direct_link,
+        streamUrl: streamUrl,
         mimeType: "video/mp4",
         title: data.file_name || "TeraBox video",
         headers: {},
@@ -61,12 +79,14 @@ const server = http.createServer(async (req, res) => {
       };
 
       res.writeHead(200);
-      res.end(JSON.stringify(result));
+      return res.end(JSON.stringify(result));
+
     } catch (error) {
       res.writeHead(500);
-      res.end(JSON.stringify({ error: error.message }));
+      return res.end(JSON.stringify({
+        error: error.message
+      }));
     }
-    return;
   }
 
   res.writeHead(404);
